@@ -2,7 +2,7 @@ package com.hiring.sqlchallenge.config;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
-import org.springframework.boot.autoconfigure.validation.ValidationAutoConfiguration;
+import org.springframework.boot.validation.autoconfigure.ValidationAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
@@ -62,6 +62,23 @@ class ChallengePropertiesValidationTest {
     void zeroRetryAttemptsFailsStartup() {
         runner.withPropertyValues("challenge.retry.max-attempts=0")
                 .run(ctx -> assertThat(ctx).hasFailed());
+    }
+
+    @Test
+    void backoffMultiplierBelowOneFailsStartup() {
+        runner.withPropertyValues("challenge.retry.multiplier=0.5")
+                .run(ctx -> assertThat(ctx).hasFailed());
+    }
+
+    @Test
+    void backoffDefaultsAreExponential() {
+        runner.run(ctx -> {
+            ChallengeProperties.Retry retry = ctx.getBean(ChallengeProperties.class).getRetry();
+            assertThat(retry.getMaxAttempts()).isEqualTo(4);
+            assertThat(retry.getBackoffMs()).isEqualTo(1000);
+            assertThat(retry.getMultiplier()).isEqualTo(2.0);
+            assertThat(retry.getMaxBackoffMs()).isEqualTo(10_000);
+        });
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.hiring.sqlchallenge.config;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -141,7 +142,11 @@ public class ChallengeProperties {
         }
     }
 
-    /** Retry policy for both HTTP calls (only transient failures are retried). */
+    /**
+     * Retry policy for both HTTP calls (only transient failures are retried).
+     * The delay starts at {@code backoffMs} and grows by {@code multiplier} after
+     * each failed attempt, up to {@code maxBackoffMs}.
+     */
     public static class Retry {
 
         @Min(1)
@@ -149,6 +154,12 @@ public class ChallengeProperties {
 
         @Min(0)
         private long backoffMs = 1000;
+
+        @DecimalMin("1.0")
+        private double multiplier = 2.0;
+
+        @Min(1)
+        private long maxBackoffMs = 10_000;
 
         public int getMaxAttempts() {
             return maxAttempts;
@@ -164,6 +175,22 @@ public class ChallengeProperties {
 
         public void setBackoffMs(long backoffMs) {
             this.backoffMs = backoffMs;
+        }
+
+        public double getMultiplier() {
+            return multiplier;
+        }
+
+        public void setMultiplier(double multiplier) {
+            this.multiplier = multiplier;
+        }
+
+        public long getMaxBackoffMs() {
+            return maxBackoffMs;
+        }
+
+        public void setMaxBackoffMs(long maxBackoffMs) {
+            this.maxBackoffMs = maxBackoffMs;
         }
     }
 

@@ -20,7 +20,9 @@ challenge:
   retry:
     # applies to both calls; only 5xx and network / timeout errors are retried
     max-attempts: 4
-    backoff-ms: 1000
+    backoff-ms: 1000        # first delay; each later one is multiplier times longer
+    multiplier: 2.0
+    max-backoff-ms: 10000
   http:
     connect-timeout: 10s
     read-timeout: 30s

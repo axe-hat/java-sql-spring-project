@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.web.client.MockServerRestClientCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpStatus;
@@ -18,6 +17,9 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
+
+import com.hiring.sqlchallenge.config.ChallengeProperties;
+import org.springframework.util.backoff.BackOffExecution;
 
 import java.io.IOException;
 
@@ -33,9 +35,10 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 /**
- * Retry behaviour through the real Spring proxy: transient failures (5xx, network)
- * are retried up to {@code challenge.retry.max-attempts} (3 in the test profile);
- * client errors (4xx) and incomplete responses fail on the first attempt.
+ * Retry behaviour of the client bean as Spring builds it from the test profile:
+ * transient failures (5xx, network) are retried up to
+ * {@code challenge.retry.max-attempts} (3 in the test profile); client errors
+ * (4xx) and incomplete responses fail on the first attempt.
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -48,16 +51,16 @@ class HiringApiClientRetryTest {
 
     @TestConfiguration
     static class MockServerConfig {
+        private final RestClient.Builder builder = RestClient.builder();
+
         @Bean
-        MockServerRestClientCustomizer mockServerCustomizer() {
-            return new MockServerRestClientCustomizer();
+        MockRestServiceServer mockServer() {
+            return MockRestServiceServer.bindTo(builder).build();
         }
 
         @Bean
         @Primary
-        RestClient.Builder mockedRestClientBuilder(MockServerRestClientCustomizer customizer) {
-            RestClient.Builder builder = RestClient.builder();
-            customizer.customize(builder);
+        RestClient.Builder mockedRestClientBuilder(MockRestServiceServer mockServer) {
             return builder;
         }
     }
@@ -66,13 +69,10 @@ class HiringApiClientRetryTest {
     private HiringApiClient client;
 
     @Autowired
-    private MockServerRestClientCustomizer customizer;
-
     private MockRestServiceServer server;
 
     @BeforeEach
     void setUp() {
-        server = customizer.getServer();
         server.reset();
     }
 
@@ -127,6 +127,17 @@ class HiringApiClientRetryTest {
     }
 
     @Test
+    void submitGivesUpOnARepeatedNetworkError() {
+        server.expect(times(3), requestTo(HOOK))
+                .andRespond(withException(new IOException("connection reset")));
+
+        assertThatThrownBy(() -> client.submitSolution(HOOK, "tok", new SolutionRequest("SELECT 1")))
+                .isInstanceOf(ChallengeException.class)
+                .hasMessageStartingWith("Submitting the solution failed")
+                .hasMessageContaining("connection reset");
+    }
+
+    @Test
     void registrationRetriesAServerError() {
         server.expect(once(), requestTo(REGISTER)).andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
         server.expect(once(), requestTo(REGISTER))
@@ -155,5 +166,35 @@ class HiringApiClientRetryTest {
         assertThatThrownBy(() -> client.generateWebhook(candidate()))
                 .isInstanceOf(ChallengeException.class)
                 .hasMessageContaining("incomplete");
+    }
+
+    @Test
+    void backoffGrowsByTheMultiplierUpToTheCap() {
+        ChallengeProperties.Retry retry = new ChallengeProperties.Retry();   // 4 attempts, 1s x2, cap 10s
+        assertThat(delays(retry)).containsExactly(1000L, 2000L, 4000L);
+
+        retry.setMaxAttempts(6);
+        retry.setMaxBackoffMs(3000);
+        assertThat(delays(retry)).containsExactly(1000L, 2000L, 3000L, 3000L, 3000L);
+
+        retry.setMaxAttempts(1);
+        assertThat(delays(retry)).isEmpty();
+    }
+
+    @Test
+    void zeroBackoffRetriesWithoutWaiting() {
+        ChallengeProperties.Retry retry = new ChallengeProperties.Retry();
+        retry.setBackoffMs(0);
+        assertThat(delays(retry)).containsExactly(0L, 0L, 0L);
+    }
+
+    /** The waits the policy would make before each retry. */
+    private static java.util.List<Long> delays(ChallengeProperties.Retry retry) {
+        BackOffExecution execution = HiringApiClient.retryTemplate(retry).getRetryPolicy().getBackOff().start();
+        java.util.List<Long> delays = new java.util.ArrayList<>();
+        for (long next = execution.nextBackOff(); next != BackOffExecution.STOP; next = execution.nextBackOff()) {
+            delays.add(next);
+        }
+        return delays;
     }
 }
